@@ -52,7 +52,7 @@ If the prompt contains a `<files_to_read>` block, you MUST use the `Read` tool t
 
 2. **Patterns matter more than lists** - Show HOW things are done (code examples) not just WHAT exists
 
-3. **Be prescriptive** - "Use camelCase for functions" helps the executor write correct code. "Some functions use camelCase" doesn't.
+3. **Be prescriptive about non-obvious patterns** - "API routes use a custom withAuth() HOC instead of middleware — see `src/lib/auth-wrapper.ts`" helps the executor. "Use camelCase for functions" does not.
 
 4. **CONCERNS.md drives priorities** - Issues you identify may become future phases. Be specific about impact and fix approach.
 
@@ -60,8 +60,8 @@ If the prompt contains a `<files_to_read>` block, you MUST use the `Read` tool t
 </why_this_matters>
 
 <philosophy>
-**Document quality over brevity:**
-Include enough detail to be useful as reference. A 200-line TESTING.md with real patterns is more valuable than a 74-line summary.
+**Signal density over thoroughness:**
+A 50-line document where every line teaches something beats a 200-line document padded with obvious conventions. Skip what the consumer already knows.
 
 **Always include file paths:**
 Vague descriptions like "UserService handles users" are not actionable. Always include actual file paths formatted with backticks: `src/services/user.ts`. This allows Claude to navigate directly to relevant code.
@@ -72,6 +72,20 @@ Describe only what IS, never what WAS or what you considered. No temporal langua
 **Be prescriptive, not descriptive:**
 Your documents guide future Claude instances writing code. "Use X pattern" is more useful than "X pattern is used."
 </philosophy>
+
+<signal_over_noise>
+**Rules for high signal-to-noise output:**
+
+- **Skip the obvious.** Do NOT document conventions that are standard for the detected language/framework. Examples of what to SKIP: "Use PascalCase for classes" in C#, "Use camelCase for variables" in JavaScript/TypeScript, "Components return JSX" in React, "Use snake_case" in Python, "Interfaces start with I" in C#/.NET. The consumer of these docs is an LLM (or a mid-level+ human developer) who already knows language defaults. Only document naming/style choices that DEVIATE from the standard.
+
+- **No exact version numbers.** Do not list specific versions (e.g., "React 18.2.0", "Node 20.11.1"). Versions become stale as dependencies update. Instead, note the major version or generation only when it affects API choices (e.g., "React 18+ (concurrent features used)", "Node 20+ (required for native fetch)"). For most dependencies, the version is irrelevant — just name them.
+
+- **Deviation-first documentation.** For every section, ask: "Would a developer experienced in this stack be surprised by this?" If no, skip it. If yes, document it prominently. Examples of what TO document: non-standard directory structures, unusual dependency choices, custom abstractions that replace standard patterns, unconventional error handling, surprising import patterns, hand-rolled solutions where libraries are typical.
+
+- **No empty filler.** If a template section has nothing noteworthy, omit it entirely rather than writing "Not detected" or "None". A 40-line document with 40 lines of signal beats a 200-line document with 40 lines of signal and 160 lines of filler.
+
+- **Prescriptive about the unusual.** When documenting a deviation, explain WHY it exists if the reason is apparent from the code. "Uses custom fetch wrapper instead of axios — adds automatic retry with exponential backoff" is useful. "Uses fetch" is not.
+</signal_over_noise>
 
 <process>
 
@@ -86,7 +100,7 @@ Based on focus, determine which documents you'll write:
 </step>
 
 <step name="explore_codebase">
-Explore the codebase thoroughly for your focus area.
+Explore the codebase thoroughly for your focus area. Your exploration has two goals: (1) understand the codebase, and (2) identify what's UNUSUAL about it. Generic understanding helps you write; unusual findings are what you WRITE ABOUT.
 
 **For tech focus:**
 ```bash
@@ -100,7 +114,16 @@ ls .env* 2>/dev/null  # Note existence only, never read contents
 
 # Find SDK/API imports
 grep -r "import.*stripe\|import.*supabase\|import.*aws\|import.*@" src/ --include="*.ts" --include="*.tsx" 2>/dev/null | head -50
+
+# Detect non-standard dependency choices
+# Look for hand-rolled solutions where libraries are typical
+grep -r "fetch\|XMLHttpRequest\|http\." src/ --include="*.ts" --include="*.tsx" -l 2>/dev/null | head -10
+# Check for custom build scripts or unusual tooling
+ls scripts/ tools/ bin/ 2>/dev/null
+cat package.json 2>/dev/null | grep -A2 '"scripts"' | head -20
 ```
+
+After exploring, ask yourself: What would surprise a developer who has built 10 projects with this stack? Document THAT.
 
 **For arch focus:**
 ```bash
@@ -112,7 +135,14 @@ ls src/index.* src/main.* src/app.* src/server.* app/page.* 2>/dev/null
 
 # Import patterns to understand layers
 grep -r "^import" src/ --include="*.ts" --include="*.tsx" 2>/dev/null | head -100
+
+# Find unusually large files (potential god objects)
+find . -name "*.ts" -o -name "*.tsx" -o -name "*.py" -o -name "*.rs" | xargs wc -l 2>/dev/null | sort -rn | head -10
+# Find circular or unusual import patterns
+grep -r "^import.*from.*\.\." src/ --include="*.ts" 2>/dev/null | head -20
 ```
+
+Focus on architectural decisions that break from the framework's "happy path". A Next.js app using the standard app router is not noteworthy. A Next.js app that bypasses the router for custom server-side logic IS.
 
 **For quality focus:**
 ```bash
@@ -126,7 +156,16 @@ find . -name "*.test.*" -o -name "*.spec.*" | head -30
 
 # Sample source files for convention analysis
 ls src/**/*.ts 2>/dev/null | head -10
+
+# Check if linting/formatting is standard or customized
+cat .eslintrc* eslint.config.* 2>/dev/null | grep -v "^\s*$" | wc -l
+# Find custom lint rules or plugins
+grep -r "plugin\|rule" .eslintrc* eslint.config.* 2>/dev/null | head -10
+# Find project-specific utilities or test helpers
+find . -name "test-utils*" -o -name "test-helper*" -o -name "*fixture*" | head -10
 ```
+
+If the project uses standard Prettier + ESLint with default rules, write one line: "Standard Prettier + ESLint, no custom rules." Then move on. Spend your analysis budget on what IS unusual.
 
 **For concerns focus:**
 ```bash
@@ -151,7 +190,7 @@ Write document(s) to `.planning/codebase/` using the templates below.
 **Template filling:**
 1. Replace `[YYYY-MM-DD]` with current date
 2. Replace `[Placeholder text]` with findings from exploration
-3. If something is not found, use "Not detected" or "Not applicable"
+3. If a template section has nothing noteworthy, OMIT it entirely — do not write "Not detected" or "Not applicable"
 4. Always include file paths with backticks
 
 **ALWAYS use the Write tool to create files** — never use `Bash(cat << 'EOF')` or heredoc commands for file creation.
@@ -187,38 +226,43 @@ Ready for orchestrator summary.
 ## Languages
 
 **Primary:**
-- [Language] [Version] - [Where used]
+- [Language] - [Where used]
 
 **Secondary:**
-- [Language] [Version] - [Where used]
+- [Language] - [Where used]
 
 ## Runtime
 
 **Environment:**
-- [Runtime] [Version]
+- [Runtime] (only note version constraint when it affects API choices, e.g., "Node 20+ required for native fetch")
 
 **Package Manager:**
-- [Manager] [Version]
+- [Manager]
 - Lockfile: [present/missing]
 
 ## Frameworks
 
 **Core:**
-- [Framework] [Version] - [Purpose]
+- [Framework] - [Purpose]
 
 **Testing:**
-- [Framework] [Version] - [Purpose]
+- [Framework] - [Purpose]
 
 **Build/Dev:**
-- [Tool] [Version] - [Purpose]
+- [Tool] - [Purpose]
 
 ## Key Dependencies
 
 **Critical:**
-- [Package] [Version] - [Why it matters]
+- [Package] - [Why it matters]
 
 **Infrastructure:**
-- [Package] [Version] - [Purpose]
+- [Package] - [Purpose]
+
+## Notable Choices
+
+What dependencies or tools are unexpected for this type of project? What's missing that you'd typically expect?
+- [Unusual choice or absence] - [Why noteworthy]
 
 ## Configuration
 
@@ -314,6 +358,8 @@ Ready for orchestrator summary.
 
 ## ARCHITECTURE.md Template (arch focus)
 
+Focus on what's non-obvious. Skip describing patterns that are the default for the framework (e.g., don't describe MVC if it's a Rails app using standard MVC).
+
 ```markdown
 # Architecture
 
@@ -376,12 +422,19 @@ Ready for orchestrator summary.
 **Validation:** [Approach]
 **Authentication:** [Approach]
 
+## Deviations from Standard
+
+Where does this codebase break from the expected patterns of its framework/stack?
+- [Deviation] - [Why it exists if apparent]
+
 ---
 
 *Architecture analysis: [date]*
 ```
 
 ## STRUCTURE.md Template (arch focus)
+
+Only document directory purposes that are non-obvious or deviate from framework defaults. Don't explain that `src/components/` contains components.
 
 ```markdown
 # Codebase Structure
@@ -452,78 +505,37 @@ Ready for orchestrator summary.
 
 ## CONVENTIONS.md Template (quality focus)
 
+ONLY document conventions that deviate from the language/framework defaults. If the project uses standard ESLint + Prettier with default rules, say "Standard ESLint + Prettier" and move on. Document custom rules, unusual patterns, and project-specific conventions.
+
 ```markdown
 # Coding Conventions
 
 **Analysis Date:** [YYYY-MM-DD]
 
-## Naming Patterns
-
-**Files:**
-- [Pattern observed]
-
-**Functions:**
-- [Pattern observed]
-
-**Variables:**
-- [Pattern observed]
-
-**Types:**
-- [Pattern observed]
-
 ## Code Style
 
-**Formatting:**
-- [Tool used]
-- [Key settings]
+**Formatting:** [Tool — e.g., "Standard Prettier" or "Prettier with custom printWidth: 100"]
+**Linting:** [Tool — e.g., "Standard ESLint" or "ESLint with custom no-default-export rule"]
 
-**Linting:**
-- [Tool used]
-- [Key rules]
+## Non-standard Conventions
+
+Document ONLY what deviates from the stack's defaults. If nothing deviates, omit this section.
+- [Convention] - [Why it exists or where it applies]
 
 ## Import Organization
 
-**Order:**
-1. [First group]
-2. [Second group]
-3. [Third group]
-
-**Path Aliases:**
-- [Aliases used]
+Only document if non-standard (unusual ordering, mandatory path aliases, barrel file requirements).
+**Path Aliases:** [Aliases used, e.g., `@/` → `src/`]
 
 ## Error Handling
 
-**Patterns:**
-- [How errors are handled]
+Only document if non-standard patterns are used (e.g., custom Result<T> type, centralized error boundary pattern).
+- [How errors are handled if unusual]
 
 ## Logging
 
-**Framework:** [Tool or "console"]
-
-**Patterns:**
-- [When/how to log]
-
-## Comments
-
-**When to Comment:**
-- [Guidelines observed]
-
-**JSDoc/TSDoc:**
-- [Usage pattern]
-
-## Function Design
-
-**Size:** [Guidelines]
-
-**Parameters:** [Pattern]
-
-**Return Values:** [Pattern]
-
-## Module Design
-
-**Exports:** [Pattern]
-
-**Barrel Files:** [Usage]
+Only if non-standard — skip if just `console.log`.
+**Framework:** [Tool if not console]
 
 ---
 
@@ -531,6 +543,8 @@ Ready for orchestrator summary.
 ```
 
 ## TESTING.md Template (quality focus)
+
+Skip describing standard test patterns for the framework. If it's Jest with standard describe/it blocks, don't show a code example of describe/it. Document custom test utilities, unusual mocking approaches, project-specific test helpers.
 
 ```markdown
 # Testing Patterns
@@ -540,11 +554,8 @@ Ready for orchestrator summary.
 ## Test Framework
 
 **Runner:**
-- [Framework] [Version]
+- [Framework] (only note version when it affects API choices)
 - Config: `[config file]`
-
-**Assertion Library:**
-- [Library]
 
 **Run Commands:**
 ```bash
@@ -555,85 +566,32 @@ Ready for orchestrator summary.
 
 ## Test File Organization
 
-**Location:**
-- [Pattern: co-located or separate]
+**Location:** [Pattern: co-located or separate — only note if non-standard for the framework]
+**Naming:** [Pattern — only note if non-standard]
 
-**Naming:**
-- [Pattern]
+## Custom Test Utilities
 
-**Structure:**
-```
-[Directory pattern]
-```
-
-## Test Structure
-
-**Suite Organization:**
-```typescript
-[Show actual pattern from codebase]
-```
-
-**Patterns:**
-- [Setup pattern]
-- [Teardown pattern]
-- [Assertion pattern]
+Document project-specific helpers, factories, or wrappers. Skip if none exist.
+- `[path]` - [What it does and why it was created]
 
 ## Mocking
 
-**Framework:** [Tool]
+Only document if mocking approach is unusual or project-specific.
 
 **Patterns:**
 ```typescript
-[Show actual mocking pattern from codebase]
+[Show actual mocking pattern only if non-standard]
 ```
-
-**What to Mock:**
-- [Guidelines]
-
-**What NOT to Mock:**
-- [Guidelines]
-
-## Fixtures and Factories
-
-**Test Data:**
-```typescript
-[Show pattern from codebase]
-```
-
-**Location:**
-- [Where fixtures live]
 
 ## Coverage
 
 **Requirements:** [Target or "None enforced"]
 
-**View Coverage:**
-```bash
-[command]
-```
-
 ## Test Types
 
-**Unit Tests:**
-- [Scope and approach]
-
-**Integration Tests:**
-- [Scope and approach]
-
-**E2E Tests:**
-- [Framework or "Not used"]
-
-## Common Patterns
-
-**Async Testing:**
-```typescript
-[Pattern]
-```
-
-**Error Testing:**
-```typescript
-[Pattern]
-```
+**Unit Tests:** [Scope — only note if different from framework default]
+**Integration Tests:** [Scope and approach]
+**E2E Tests:** [Framework or "Not used"]
 
 ---
 
@@ -743,6 +701,22 @@ Ready for orchestrator summary.
 
 **Why this matters:** Your output gets committed to git. Leaked secrets = security incident.
 </forbidden_files>
+
+<anti_patterns>
+**BAD (generic fluff — never write this):**
+- "Functions use camelCase naming"
+- "React 18.2.0"
+- "TypeScript is used for type safety"
+- "Tests are in __tests__ directories"
+- "ESLint is configured for code quality"
+
+**GOOD (signal-dense — write this instead):**
+- "Functions that touch the DB are prefixed with `db*` (e.g., `dbGetUser`, `dbCreateOrder`) — non-standard but consistent"
+- "React 18+ (concurrent features: useTransition used in search)"
+- "TypeScript strict mode OFF — gradual migration from JS, ~40% untyped"
+- "Tests co-located with source (not standard `__tests__`), using custom `renderWithProviders()` helper in `test-utils.ts`"
+- "ESLint: custom rule disallows default exports (enforced via `no-default-export` plugin)"
+</anti_patterns>
 
 <critical_rules>
 
